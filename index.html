@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Simple Ludo (HTML/CSS/JS)</title>
+<style>
+  :root{
+    --size: 640px;
+  }
+  body{
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial;
+    display:flex;
+    gap:20px;
+    align-items:flex-start;
+    justify-content:center;
+    padding:20px;
+    background: #f3f4f6;
+    color:#111827;
+  }
+  .board-wrap{
+    width: var(--size);
+  }
+  svg{
+    width:100%;
+    height:auto;
+    background: linear-gradient(180deg,#fff,#f7fafc);
+    border-radius:14px;
+    box-shadow: 0 6px 18px rgba(2,6,23,0.08);
+    display:block;
+  }
+  .controls{
+    width:320px;
+    padding:18px;
+    border-radius:12px;
+    background:#fff;
+    box-shadow: 0 6px 18px rgba(2,6,23,0.04);
+  }
+  .controls h2{margin:0 0 8px 0;font-size:18px;}
+  .status{margin:8px 0 16px 0;font-size:14px;}
+  #rollBtn{
+    display:inline-block;
+    padding:12px 18px;
+    border-radius:10px;
+    background:linear-gradient(180deg,#111827,#0f172a);
+    color:#fff;
+    border:none;
+    cursor:pointer;
+    font-weight:600;
+  }
+  #rollBtn:disabled{opacity:.45;cursor:not-allowed;}
+  .dice{
+    display:inline-block;
+    margin-left:12px;
+    font-weight:700;
+    font-size:20px;
+    width:48px;height:48px;border-radius:8px;
+    display:flex;align-items:center;justify-content:center;
+    border:2px dashed #e5e7eb;
+    background:#fff;
+  }
+  .legend{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px;font-size:13px;}
+  .chip{
+    display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:8px;vertical-align:middle;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+  }
+  footer{margin-top:12px;font-size:12px;color:#6b7280;}
+  .small{font-size:13px;color:#374151;}
+</style>
+</head>
+<body>
+
+<div class="board-wrap">
+  <svg id="board" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg" aria-label="Ludo board">
+    <!-- background circle -->
+    <rect x="20" y="20" width="600" height="600" rx="18" fill="transparent" stroke="#e6e9ef" stroke-width="2"></rect>
+    <!-- center (for style) -->
+    <circle cx="320" cy="320" r="70" fill="#ffffffcc" stroke="#e6e9ef"></circle>
+    <g id="track"></g>
+    <g id="tokens"></g>
+  </svg>
+</div>
+
+<div class="controls">
+  <h2>Simple Ludo — खेल</h2>
+  <div class="status">
+    <div>टर्न: <strong id="turnIndicator">लाल</strong></div>
+    <div class="small">Active player color shows token outline and roll button</div>
+  </div>
+
+  <button id="rollBtn">Roll</button>
+  <div class="dice" id="diceVal">—</div>
+
+  <div class="legend">
+    <div><span class="chip" style="background:#ef4444"></span> लाल</div>
+    <div><span class="chip" style="background:#10b981"></span> हरा</div>
+    <div><span class="chip" style="background:#f59e0b"></span> पीला</div>
+    <div><span class="chip" style="background:#3b82f6"></span> नीला</div>
+  </div>
+
+  <div style="margin-top:10px" id="messages"></div>
+
+  <footer>Note: यह simplified Ludo implementation है — home-stretch और classroom नियम बाद में जोड़े जा सकते हैं।</footer>
+</div>
+
+<script>
+/*
+  Simple Ludo implementation (simplified rules)
+  - 52 positions around a circle (indices 0..51)
+  - Each player has startIndex: 0 (red), 13 (green), 26 (yellow), 39 (blue)
+  - Tokens start "home" (-1). On roll 6, token can enter at startIndex.
+  - Movement: advance along modulo 52 track. If you land on opponent token => capture (send home).
+  - Win condition (simplified): a token makes 52 steps (lapsCompleted>=1 and stepsFromStart >= 1) -> token finished.
+*/
+
+const svg = document.getElementById('board');
+const trackGroup = document.getElementById('track');
+const tokenGroup = document.getElementById('tokens');
+const rollBtn = document.getElementById('rollBtn');
+const diceValEl = document.getElementById('diceVal');
+const turnIndicator = document.getElementById('turnIndicator');
+const messages = document.getElementById('messages');
+
+const COLORS = ['red','green','yellow','blue'];
+const COLOR_HEX = { red: '#ef4444', green:'#10b981', yellow:'#f59e0b', blue:'#3b82f6' };
+const START_INDEX = { red:0, green:13, yellow:26, blue:39 };
+
+const center = {x:320, y:320};
+const radius = 220;
+const N = 52; // track points
+
+// build track positions on a circle (simple visual)
+const positions = [];
+for(let i=0;i<N;i++){
+  const theta = (Math.PI*2) * (i / N) - Math.PI/2; // start top
+  const x = center.x + Math.cos(theta) * radius;
+  const y = center.y + Math.sin(theta) * radius;
+  positions.push({x,y});
+}
+
+// draw track markers
+for(let i=0;i<N;i++){
+  const p = positions[i];
+  const circle = document.createElementNS('http://www.w3.org/2000/svg','circle');
+  circle.setAttribute('cx', p.x);
+  circle.setAttribute('cy', p.y);
+  circle.setAttribute('r', 14);
+  circle.setAttribute('fill', '#fff');
+  circle.setAttribute('stroke', '#e6e9ef');
+  circle.setAttribute('data-pos', i);
+  trackGroup.appendChild(circle);
+
+  // small index label (for debugging/learning)
+  const t = document.createElementNS('http://www.w3.org/2000/svg','text');
+  t.setAttribute('x', p.x);
+  t.setAttribute('y', p.y + 4);
+  t.setAttribute('text-anchor','middle');
+  t.setAttribute('font-size','8');
+  t.setAttribute('fill','#9ca3af');
+  t.textContent = i;
+  trackGroup.appendChild(t);
+}
+
+// game state
+const state = {
+  players: {
+    red: { tokens: [home(),home(),home(),home()], finished:0 },
+    green: { tokens: [home(),home(),home(),home()], finished:0 },
+    yellow: { tokens: [home(),home(),home(),home()], finished:0 },
+    blue: { tokens: [home(),home(),home(),home()], finished:0 },
+  },
+  order: ['red','green','yellow','blue'],
+  turnIndex: 0,
+  dice: null
+};
+
+function home(){ return {pos:-1, steps:0, finished:false}; }
+
+// draw tokens
+function renderTokens(){
+  tokenGroup.innerHTML='';
+  const gap = 10;
+  // for each player and token, draw circle at computed coordinates
+  for(const color of state.order){
+    state.players[color].tokens.forEach((t,i)=>{
+      const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+      g.setAttribute('data-player',color);
+      g.setAttribute('data-token',i);
+      let cx,cy;
+      if(t.pos === -1){
+        // home area: place near corners
+        const homeCoord = homeCoordinates(color, i);
+        cx = homeCoord.x; cy = homeCoord.y;
+      } else {
+        const p = positions[t.pos % N];
+        cx = p.x + ( (i-1.5) * gap ); // slight offset so tokens don't fully overlap
+        cy = p.y + ( (i%2===0) ? -6 : 6);
+      }
+
+      const outer = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      outer.setAttribute('cx', cx);
+      outer.setAttribute('cy', cy);
+      outer.setAttribute('r', 12);
+      outer.setAttribute('fill', COLOR_HEX[color]);
+      outer.setAttribute('stroke', (currentPlayer()===color ? '#111827' : '#ffffff'));
+      outer.setAttribute('stroke-width','2');
+      outer.setAttribute('data-player',color);
+      outer.setAttribute('data-token',i);
+
+      // token label small
+      const label = document.createElementNS('http://www.w3.org/2000/svg','text');
+      label.setAttribute('x', cx);
+      label.setAttribute('y', cy + 4);
+      label.setAttribute('text-anchor','middle');
+      label.setAttribute('font-size','10');
+      label.setAttribute('fill','#fff');
+      label.textContent = i+1;
+
+      g.appendChild(outer);
+      g.appendChild(label);
+      tokenGroup.appendChild(g);
+    });
+  }
+  // add click handlers to tokens (to attempt move)
+  tokenGroup.querySelectorAll('g').forEach(node=>{
+    node.style.cursor='pointer';
+    node.addEventListener('click', ()=> {
+      const player = node.getAttribute('data-player');
+      const tokenIndex = Number(node.getAttribute('data-token'));
+      if(player === currentPlayer()){
+        tryMoveToken(player, tokenIndex);
+      } else {
+        flashMessage('यह टोकन इस खिलाड़ी का नहीं है।', true);
+      }
+    });
+  });
+}
+
+function homeCoordinates(color, idx){
+  const pad = 90;
+  switch(color){
+    case 'red':   return { x: center.x - pad - 40 + idx*18, y: center.y - pad - 40 };
+    case 'green': return { x: center.x + pad + 40 - idx*18, y: center.y - pad - 40 };
+    case 'yellow':return { x: center.x + pad + 40 - idx*18, y: center.y + pad + 40 };
+    case 'blue':  return { x: center.x - pad - 40 + idx*18, y: center.y + pad + 40 };
+  }
+}
+
+// utility
+function currentPlayer(){ return state.order[state.turnIndex % 4]; }
+
+function flashMessage(text, important=false){
+  messages.innerHTML = `<div style="color:${important? '#b91c1c' : '#374151'}">${text}</div>`;
+  setTimeout(()=>{ if(messages.innerHTML.includes(text)) messages.innerHTML = ''; }, 3500);
+}
+
+// dice roll
+function rollDice(){
+  const n = Math.floor(Math.random()*6)+1;
+  state.dice = n;
+  diceValEl.textContent = n;
+  return n;
+}
+
+// try moving selected token for current player according to last dice
+function tryMoveToken(player, tokenIndex){
+  if(state.dice == null){
+    flashMessage('पहले Roll बटन दबाइए।', true); return;
+  }
+  const dice = state.dice;
+  const p = state.players[player];
+  const tok = p.tokens[tokenIndex];
+
+  // define rules:
+  if(tok.finished){ flashMessage('यह token पहले ही finish हो चुका है।'); return; }
+
+  if(tok.pos === -1){
+    // at home: only move out on a 6
+    if(dice !== 6){ flashMessage('घरों से निकलने के लिए 6 चाहिए।'); return; }
+    // place at start
+    tok.pos = START_INDEX[player];
+    tok.steps = 0;
+    flashMessage(`${player} का token ${tokenIndex+1} board पर आया।`);
+    // check capture at new pos
+    performCapture(player, tokenIndex);
+    renderTokens();
+    afterMove(dice);
+    return;
+  } else {
+    // move forward dice steps
+    tok.pos = (tok.pos + dice) % N;
+    tok.steps += dice;
+    flashMessage(`${player} ने token ${tokenIndex+1} को ${dice} कदम आगे बढ़ाया।`);
+    // capture
+    performCapture(player, tokenIndex);
+    // check finish (simplified: at least one full lap)
+    if(tok.steps >= N){
+      tok.finished = true;
+      p.finished +=1;
+      flashMessage(`${player} का token ${tokenIndex+1} finish हो गया!`);
+    }
+    renderTokens();
+    afterMove(dice);
+  }
+}
+
+function performCapture(player, movedTokenIndex){
+  const moved = state.players[player].tokens[movedTokenIndex];
+  if(moved.pos === -1) return;
+  // find tokens of other players at same pos
+  for(const other of state.order){
+    if(other === player) continue;
+    state.players[other].tokens.forEach((t,i)=>{
+      if(t.pos === moved.pos && !t.finished){
+        // capture
+        t.pos = -1;
+        t.steps = 0;
+        flashMessage(`${player} ने ${other} के token ${i+1} को capture किया!`);
+      }
+    });
+  }
+}
+
+// after move: handle next-turn logic
+function afterMove(dice){
+  // if current player finished all 4 tokens -> they win
+  const player = currentPlayer();
+  if(state.players[player].finished >= 4){
+    flashMessage(`${player.toUpperCase()} जीत गया! 🎉`, true);
+    rollBtn.disabled = true;
+    return;
+  }
+  // if dice was 6 -> same player's turn again
+  if(dice === 6){
+    flashMessage(`${player} ने 6 निकाला — एक और बार!`);
+    state.dice = null; // must roll again
+    renderTurn();
+    return;
+  }
+  // otherwise next player's turn
+  state.turnIndex = (state.turnIndex + 1) % 4;
+  state.dice = null;
+  renderTurn();
+}
+
+// roll button event
+rollBtn.addEventListener('click', ()=>{
+  const player = currentPlayer();
+  rollBtn.disabled = true;
+  const n = rollDice();
+  // If player has any movable token? We'll allow them to click a token to move.
+  // If no token can move (e.g., no token on board and dice !=6), skip turn automatically after a short delay.
+  const movable = movableTokens(player, n);
+  renderTurn();
+  if(movable.length === 0){
+    if(n === 6){
+      // no token on board but 6 -> player can bring out any (we auto-bring first)
+      // choose first home token
+      const idx = state.players[player].tokens.findIndex(t=>t.pos===-1);
+      if(idx>=0){
+        setTimeout(()=>{ tryMoveToken(player, idx); rollBtn.disabled = false; }, 450);
+        return;
+      }
+    }
+    // no moves possible -> skip after small pause
+    setTimeout(()=>{
+      flashMessage(`${player} के लिए कोई valid move नहीं। टर्न पास।`);
+      state.dice = null;
+      state.turnIndex = (state.turnIndex + 1) % 4;
+      renderTurn();
+    }, 450);
+    setTimeout(()=>{ rollBtn.disabled = false; }, 550);
+    return;
+  } else {
+    // enable click on tokens to move — we'll enable rollBtn again after move (handled in afterMove)
+    setTimeout(()=>{ rollBtn.disabled = false; }, 300);
+  }
+});
+
+// determine movable tokens for player given dice
+function movableTokens(player,dice){
+  const p = state.players[player];
+  const list = [];
+  p.tokens.forEach((t,i)=>{
+    if(t.finished) return;
+    if(t.pos === -1){
+      if(dice===6) list.push(i);
+    } else {
+      list.push(i);
+    }
+  });
+  return list;
+}
+
+// render turn & UI
+function renderTurn(){
+  const player = currentPlayer();
+  turnIndicator.textContent = capitalize(player);
+  turnIndicator.style.color = COLOR_HEX[player];
+  // show highlight around tokens? (we show outline stroke)
+  renderTokens();
+  diceValEl.textContent = state.dice ?? '—';
+}
+
+function capitalize(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
+
+// initial render
+renderTokens();
+renderTurn();
+
+</script>
+</body>
+</html>
